@@ -1,0 +1,286 @@
+"""
+OnePowerfulBrain Technology Decision Engine
+Creator: Misty Nicole Campbell
+
+External interface:
+    request -> evaluation -> enforced outcome
+
+Outcomes:
+    ALLOW
+    CONSTRAIN
+    ESCALATE
+    BLOCK
+
+© 2026 Misty Nicole Campbell — All Rights Reserved
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field, asdict
+from datetime import datetime, timezone
+from enum import Enum
+from typing import Any
+from uuid import uuid4
+import json
+
+
+# ============================================================
+# DECISION CONTRACT
+# ============================================================
+
+class Decision(str, Enum):
+    ALLOW = "ALLOW"
+    CONSTRAIN = "CONSTRAIN"
+    ESCALATE = "ESCALATE"
+    BLOCK = "BLOCK"
+
+
+# ============================================================
+# INPUT
+# ============================================================
+
+@dataclass(frozen=True)
+class Request:
+    subject: str
+    action: str
+    resource: str
+
+    authenticated: bool = False
+    risk_score: float = 1.0
+
+    context: dict[str, Any] = field(default_factory=dict)
+
+
+# ============================================================
+# OUTPUT
+# ============================================================
+
+@dataclass(frozen=True)
+class Evaluation:
+    decision: Decision
+    reason_code: str
+
+    controls: tuple[str, ...] = ()
+
+    trace_id: str = field(
+        default_factory=lambda: str(uuid4())
+    )
+
+    timestamp: str = field(
+        default_factory=lambda:
+        datetime.now(timezone.utc).isoformat()
+    )
+
+    engine_version: str = "1.0.0"
+
+    def to_dict(self) -> dict[str, Any]:
+        result = asdict(self)
+        result["decision"] = self.decision.value
+        return result
+
+    def to_json(self) -> str:
+        return json.dumps(
+            self.to_dict(),
+            indent=2
+        )
+
+
+# ============================================================
+# POLICY ENGINE
+# ============================================================
+
+class PolicyEngine:
+
+    def evaluate(self, request: Request) -> Evaluation:
+
+        # ----------------------------------------------------
+        # 1. Fail closed when authentication is absent
+        # ----------------------------------------------------
+
+        if not request.authenticated:
+
+            return Evaluation(
+                decision=Decision.BLOCK,
+                reason_code="AUTHENTICATION_REQUIRED"
+            )
+
+        # ----------------------------------------------------
+        # 2. Validate request
+        # ----------------------------------------------------
+
+        if not request.subject:
+            return Evaluation(
+                Decision.BLOCK,
+                "INVALID_SUBJECT"
+            )
+
+        if not request.action:
+            return Evaluation(
+                Decision.BLOCK,
+                "INVALID_ACTION"
+            )
+
+        if not request.resource:
+            return Evaluation(
+                Decision.BLOCK,
+                "INVALID_RESOURCE"
+            )
+
+        # ----------------------------------------------------
+        # 3. Validate risk input
+        # ----------------------------------------------------
+
+        risk = request.risk_score
+
+        if not 0.0 <= risk <= 1.0:
+            return Evaluation(
+                Decision.BLOCK,
+                "INVALID_RISK_VALUE"
+            )
+
+        # ----------------------------------------------------
+        # 4. Consequence evaluation
+        # ----------------------------------------------------
+
+        if risk >= 0.90:
+
+            return Evaluation(
+                Decision.BLOCK,
+                "RISK_BOUNDARY_EXCEEDED"
+            )
+
+        if risk >= 0.70:
+
+            return Evaluation(
+                Decision.ESCALATE,
+                "REVIEW_REQUIRED",
+                (
+                    "HOLD_ACTION",
+                    "REQUIRE_REVIEW",
+                )
+            )
+
+        if risk >= 0.40:
+
+            return Evaluation(
+                Decision.CONSTRAIN,
+                "RESTRICTION_REQUIRED",
+                (
+                    "LIMIT_OPERATION",
+                )
+            )
+
+        return Evaluation(
+            Decision.ALLOW,
+            "POLICY_SATISFIED"
+        )
+
+
+# ============================================================
+# ENFORCEMENT
+# ============================================================
+
+class EnforcementPoint:
+
+    def enforce(
+        self,
+        evaluation: Evaluation
+    ) -> dict[str, Any]:
+
+        if evaluation.decision == Decision.ALLOW:
+
+            return {
+                "execute": True,
+                "status": "ALLOWED",
+                "controls": []
+            }
+
+        if evaluation.decision == Decision.CONSTRAIN:
+
+            return {
+                "execute": True,
+                "status": "CONSTRAINED",
+                "controls": list(
+                    evaluation.controls
+                )
+            }
+
+        if evaluation.decision == Decision.ESCALATE:
+
+            return {
+                "execute": False,
+                "status": "PENDING_REVIEW",
+                "controls": list(
+                    evaluation.controls
+                )
+            }
+
+        return {
+            "execute": False,
+            "status": "BLOCKED",
+            "controls": []
+        }
+
+
+# ============================================================
+# COMPLETE RUNTIME
+# ============================================================
+
+class DecisionRuntime:
+
+    def __init__(self):
+        self.engine = PolicyEngine()
+        self.enforcement = EnforcementPoint()
+
+    def process(
+        self,
+        request: Request
+    ) -> dict[str, Any]:
+
+        evaluation = self.engine.evaluate(request)
+
+        enforcement = self.enforcement.enforce(
+            evaluation
+        )
+
+        return {
+            "request": {
+                "subject": request.subject,
+                "action": request.action,
+                "resource": request.resource,
+            },
+
+            "evaluation": evaluation.to_dict(),
+
+            "enforcement": enforcement,
+        }
+
+
+# ============================================================
+# EXAMPLE
+# ============================================================
+
+if __name__ == "__main__":
+
+    runtime = DecisionRuntime()
+
+    request = Request(
+        subject="user-184",
+        action="transfer",
+        resource="account-77",
+        authenticated=True,
+        risk_score=0.42,
+        context={
+            "amount": 900,
+            "channel": "api",
+        }
+    )
+
+    result = runtime.process(request)
+
+    print(
+        json.dumps(
+            result,
+            indent=2
+        )
+    )
